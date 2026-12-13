@@ -152,3 +152,10 @@ tests/unit/                 no Docker required
 ## License
 
 MIT
+
+## Agent-readable layer
+
+- [AGENTS.md](AGENTS.md) — commands, env vars, invariants.
+- [llms.txt](llms.txt) — compact index for agents.
+- [docs/api.md](docs/api.md) — app API, Terraform outputs and Kubernetes objects.
+- [docs/architecture.md](docs/architecture.md) — platform flow and limits.

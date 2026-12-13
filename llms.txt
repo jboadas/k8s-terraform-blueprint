@@ -1,0 +1,34 @@
+# k8s-terraform-blueprint
+
+> Terraform + LocalStack + kind + Helm blueprint for FastAPI, PostgreSQL and Redis with probes and smoke tests in CI. Lab, not EKS/RDS/production.
+
+## Canonical docs
+
+- [README](https://github.com/jboadas/k8s-terraform-blueprint/blob/main/README.md)
+- [AGENTS.md](https://github.com/jboadas/k8s-terraform-blueprint/blob/main/AGENTS.md)
+- [API and outputs contract](https://github.com/jboadas/k8s-terraform-blueprint/blob/main/docs/api.md)
+- [Architecture](https://github.com/jboadas/k8s-terraform-blueprint/blob/main/docs/architecture.md)
+
+## Stack
+
+Python 3.11+, FastAPI, PostgreSQL, Redis, Terraform, LocalStack, Docker, kind,
+Kubernetes, Helm, GitHub Actions, pytest, requests.
+
+## Contract
+
+- App: `GET /health`, `/items`, `/items/{id}`, `POST /items`, `/cache`, `/cache/ping`.
+- Terraform outputs: `bucket_name`, `table_name`, `queue_url`, `localstack_endpoint`.
+- Helm release `blueprint`, Deployment/Service `app`, ConfigMap `app-config`,
+  Secret `app-secret`.
+- Ports: app 8000, Postgres 5432, Redis 6379, LocalStack 4566.
+
+## Invariants
+
+- LocalStack dummy credentials only; no real AWS account.
+- Terraform owns S3/DynamoDB/SQS; Helm owns the app; Postgres/Redis are local manifests.
+- Single-replica data layer, single-node kind; no HA or production claims.
+
+## Non-goals
+
+- No EKS, RDS, IRSA, remote state, TLS, ingress, autoscaling or multi-environment promotion.
+- No real cloud cost or real customer data.
