@@ -1,0 +1,39 @@
+replicaCount: 2
+
+fullnameOverride: app
+
+image:
+  repository: blueprint-app
+  tag: latest
+  pullPolicy: IfNotPresent
+
+service:
+  type: ClusterIP
+  port: 80
+  targetPort: 8000
+
+config:
+  databaseUrl: postgresql://blueprint:blueprint@postgres:5432/blueprint
+  redisUrl: redis://redis:6379/0
+  initializeSchema: "true"
+
+secret:
+  appSecret: lab-only-secret
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+
+probes:
+  readiness:
+    initialDelaySeconds: 5
+    periodSeconds: 5
+    failureThreshold: 12
+  liveness:
+    initialDelaySeconds: 15
+    periodSeconds: 10
+    failureThreshold: 6

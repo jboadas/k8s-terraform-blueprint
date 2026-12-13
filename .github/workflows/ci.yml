@@ -1,0 +1,161 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+      - name: Lint Python and Terraform
+        run: |
+          ruff check .
+          ruff format --check .
+      - name: Validate Compose
+        run: docker compose config -q
+
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+      - name: Unit tests
+        run: pytest -q
+
+  terraform:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      TF_IN_AUTOMATION: "1"
+    services:
+      localstack:
+        image: localstack/localstack:3.8.1
+        env:
+          SERVICES: s3,dynamodb,sqs
+          DEBUG: "0"
+        ports:
+          - 4566:4566
+        options: >-
+          --health-cmd "curl -f http://localhost:4566/_localstack/health || exit 1"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.9.8"
+      - name: Format
+        run: terraform -chdir=infra/terraform/localstack fmt -check -recursive
+      - name: Init and validate
+        run: |
+          terraform -chdir=infra/terraform/localstack init -backend=false
+          terraform -chdir=infra/terraform/localstack validate
+      - name: Plan and apply
+        run: |
+          terraform -chdir=infra/terraform/localstack init
+          terraform -chdir=infra/terraform/localstack plan -out=tfplan
+          terraform -chdir=infra/terraform/localstack apply -auto-approve tfplan
+      - name: Check outputs
+        run: |
+          terraform -chdir=infra/terraform/localstack output -json > /tmp/tf-outputs.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          outputs = json.loads(Path("/tmp/tf-outputs.json").read_text())
+          for key in ("bucket_name", "table_name", "queue_url", "localstack_endpoint"):
+              assert key in outputs and outputs[key]["value"], f"missing output: {key}"
+          print(json.dumps({k: v["value"] for k, v in outputs.items()}, indent=2))
+          PY
+      - name: Drift check
+        run: terraform -chdir=infra/terraform/localstack plan -detailed-exitcode
+      - name: Destroy
+        if: always()
+        run: terraform -chdir=infra/terraform/localstack destroy -auto-approve -refresh=false
+
+  k8s:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+      - name: Build image
+        run: docker build -t blueprint-app:ci .
+      - name: Create kind cluster
+        uses: helm/kind-action@v1
+        with:
+          cluster_name: blueprint
+          version: v0.24.0
+      - name: Install Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: v3.16.3
+      - name: Load image
+        run: kind load docker-image blueprint-app:ci --name blueprint
+      - name: Deploy PostgreSQL and Redis
+        run: |
+          kubectl apply -f infra/k8s/local/
+          kubectl wait --for=condition=available --timeout=180s deployment/postgres deployment/redis
+          kubectl wait --for=condition=ready --timeout=180s pod -l app=postgres
+          kubectl wait --for=condition=ready --timeout=180s pod -l app=redis
+      - name: Helm lint and render
+        run: |
+          helm lint charts/app
+          helm template blueprint charts/app > /tmp/rendered.yaml
+          grep -q "kind: Deployment" /tmp/rendered.yaml
+      - name: Deploy the app
+        run: |
+          helm upgrade --install blueprint charts/app \
+            --set image.repository=blueprint-app \
+            --set image.tag=ci \
+            --set image.pullPolicy=IfNotPresent \
+            --wait --timeout 5m
+          kubectl rollout status deployment/app --timeout=180s
+      - name: Smoke test
+        run: |
+          kubectl port-forward svc/app 8080:80 > /tmp/port-forward.log 2>&1 &
+          PF_PID=$!
+          trap 'kill $PF_PID' EXIT
+          for attempt in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8080/health; then break; fi
+            sleep 2
+          done
+          python scripts/smoke.py --base-url http://127.0.0.1:8080
+      - name: Dump cluster state on failure
+        if: failure()
+        run: |
+          kubectl get pods -o wide
+          kubectl get events --sort-by=.lastTimestamp | tail -50
+          kubectl logs -l app.kubernetes.io/name=app --tail=100 || true
+          kubectl logs deployment/postgres --tail=100 || true
+          kubectl logs deployment/redis --tail=100 || true

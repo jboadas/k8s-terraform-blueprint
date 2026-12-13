@@ -1,0 +1,11 @@
+1. Wait for the release:
+
+   kubectl rollout status deployment/{{ include "app.fullname" . }}
+
+2. Port-forward and smoke test:
+
+   kubectl port-forward svc/{{ include "app.fullname" . }} 8080:{{ .Values.service.port }}
+   python scripts/smoke.py --base-url http://127.0.0.1:8080
+
+3. This is a lab, not production: Postgres and Redis are single-replica local
+   manifests with no HA, backups, TLS or secrets management.

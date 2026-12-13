@@ -1,0 +1,10 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: app-config
+  labels:
+    {{- include "app.labels" . | nindent 4 }}
+data:
+  APP_DATABASE_URL: {{ .Values.config.databaseUrl | quote }}
+  APP_REDIS_URL: {{ .Values.config.redisUrl | quote }}
+  APP_INITIALIZE_SCHEMA: {{ .Values.config.initializeSchema | quote }}
